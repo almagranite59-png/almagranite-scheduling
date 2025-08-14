@@ -215,7 +215,7 @@ function buildEventDescription_({ name, address, phone, email, notes, folderUrl,
   return out.join('\n');
 }
 
-/**** ===================== “ON THE WAY” LINK ===================== ****/
+/**** ===================== "ON THE WAY" LINK ===================== ****/
 function createOrUpdateOnTheWayLinkForRow() {
   const sheet = SpreadsheetApp.getActiveSheet();
   ensureColumns_(sheet);
@@ -229,28 +229,17 @@ function createOrUpdateOnTheWayLinkForRow() {
     return i >= 0 ? String(sheet.getRange(row, i + 1).getValue()).trim() : '';
   };
 
-  const eventId   = get(HEADER_PATTERNS.eventId);
-  const address   = get(HEADER_PATTERNS.address);
-  const custPhone = normalizePhone_(get(HEADER_PATTERNS.phone));
-  const eventLink = get(HEADER_PATTERNS.eventLink);
+  const eventId = get(HEADER_PATTERNS.eventId);
   if (!eventId) throw new Error('Missing Event ID.');
-  if (!address) throw new Error('Missing Address.');
 
   const base = ScriptApp.getService().getUrl();
   if (!/^https?:\/\//i.test(base)) throw new Error('Deploy the Web App first (Messaging → Show Web App URL).');
 
-  const token = getSecret_('SECRET_TOKEN', null); // optional
-  const q = [
-    `eventId=${encodeURIComponent(eventId)}`,
-    `addr=${encodeURIComponent(address)}`,
-    `cust=${encodeURIComponent(custPhone)}`,
-    `eventLink=${encodeURIComponent(eventLink || '')}`
-  ];
+  // Short launch URL: only eventId; server will look up address/phone/eventLink
+  const token = getSecret_('SECRET_TOKEN', null);
+  const q = [`eid=${encodeURIComponent(eventId)}`];
   if (token) q.push(`token=${encodeURIComponent(token)}`);
-
-  const longUrl   = `${base}?${q.join('&')}`;
-  const shortUrl  = shortenUrl_(longUrl);
-  const launchUrl = makeCalendarSafeLink_(shortUrl);
+  const launchUrl = `${base}?${q.join('&')}`;
 
   const markerStartVis   = '--- On The Way ---';   // legacy visible
   const markerEndVis     = '--- End On The Way ---';
@@ -270,7 +259,7 @@ function createOrUpdateOnTheWayLinkForRow() {
   ev.setDescription((block + '\n\n' + (desc ? desc : '')).trim());
 
   safeWriteCell_(sheet, row, findHeader_(headers, HEADER_PATTERNS.onTheWay), launchUrl);
-  SpreadsheetApp.getActive().toast('“On the way” link updated ✔');
+  SpreadsheetApp.getActive().toast('"On the way" link updated ✔');
 }
 
 function showWebAppUrl_() {
@@ -287,11 +276,33 @@ function doGet(e) {
   }
 
   const tmpl = HtmlService.createTemplateFromFile('on_the_way_page');
+  
+  // Support both simplified (eid) and full parameter approaches
+  let eventId, addr, cust, eventLink;
+  
+  if (e.parameter.eid) {
+    // Simplified approach: lookup data by eventId
+    eventId = (e.parameter.eid || '').trim();
+    const rowData = getRowDataByEventId_(eventId);
+    if (!rowData) {
+      return HtmlService.createHtmlOutput('<h3>Event not found</h3>');
+    }
+    addr = rowData.address;
+    cust = rowData.phone;
+    eventLink = rowData.eventLink || '';
+  } else {
+    // Original approach: use provided parameters
+    eventId = (e.parameter.eventId || '').trim();
+    addr = (e.parameter.addr || '').trim();
+    cust = (e.parameter.cust || '').trim();
+    eventLink = (e.parameter.eventLink || '').trim();
+  }
+
   tmpl.params = {
-    eventId:   (e.parameter.eventId || '').trim(),
-    addr:      (e.parameter.addr || '').trim(),
-    cust:      (e.parameter.cust || '').trim(),
-    eventLink: (e.parameter.eventLink || '').trim(),
+    eventId,
+    addr,
+    cust,
+    eventLink,
     dupWindowMin: DUP_WINDOW_MIN
   };
   return tmpl.evaluate().setTitle('Confirm: On The Way').setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
@@ -499,6 +510,27 @@ function writeBack_({ sheet, row, headers, result }) {
 }
 
 /**** ===================== GENERAL HELPERS ===================== ****/
+function getRowDataByEventId_(eventId) {
+  const sh = SpreadsheetApp.openById(SPREADSHEET_ID).getActiveSheet();
+  const headers = getHeaders_(sh);
+  const idCol = findHeader_(headers, HEADER_PATTERNS.eventId);
+  if (idCol < 0) return null;
+  
+  const lastRow = sh.getLastRow();
+  for (let r = 2; r <= lastRow; r++) {
+    if (String(sh.getRange(r, idCol + 1).getValue()) === eventId) {
+      const rowValues = sh.getRange(r, 1, 1, headers.length).getValues()[0];
+      const data = extractRowData_({ headers, rowValues });
+      return {
+        address: data.address,
+        phone: normalizePhone_(data.phone),
+        eventLink: sh.getRange(r, findHeader_(headers, HEADER_PATTERNS.eventLink) + 1).getValue()
+      };
+    }
+  }
+  return null;
+}
+
 function getHeaders_(sheet) {
   const lastCol = sheet.getLastColumn() || 1;
   const headers = sheet.getRange(1,1,1,lastCol).getValues()[0];
