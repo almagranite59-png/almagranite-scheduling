@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://ssl.gstatic.com/docs/script/css/add-ons1.css">
+    <style>
+      body { padding: 1rem; font-family: 'Roboto', sans-serif; }
+      .container { max-width: 400px; margin: 0 auto; }
+      .address-box { background-color: #f5f5f5; border: 1px solid #ddd; padding: 1rem; border-radius: 4px; margin-bottom: 1rem; word-wrap: break-word; }
+      .form-group { margin-bottom: 1rem; }
+      label { display: block; font-weight: bold; margin-bottom: 0.5rem; }
+      input[type="text"], input[type="email"], input[type="tel"] { width: 100%; box-sizing: border-box; }
+      .button { width: 100%; }
+      #status { margin-top: 1rem; text-align: center; font-weight: bold; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h4>Confirm: On The Way</h4>
+      <div class="address-box">
+        <strong>Destination:</strong><br>
+        <?= params.addr ?>
+      </div>
+
+      <div class="form-group">
+        <label for="ownerName">Your Name</label>
+        <input type="text" id="ownerName" class="string" placeholder="John Doe" required>
+      </div>
+
+      <div class="form-group">
+        <label for="ownerPhone">Your Phone (for replies)</label>
+        <input type="tel" id="ownerPhone" class="string" placeholder="(555) 123-4567" required>
+      </div>
+      
+      <div class="form-group">
+        <label for="ownerEmail">Your Email (optional)</label>
+        <input type="email" id="ownerEmail" class="string" placeholder="you@example.com">
+      </div>
+
+      <button id="confirmBtn" class="action button">Confirm & Send ETA</button>
+      
+      <div id="status"></div>
+    </div>
+
+    <script>
+      // Hidden parameters passed from the server
+      const eventId = "<?= params.eventId ?>";
+      const addr = "<?= params.addr ?>";
+      const cust = "<?= params.cust ?>";
+      const eventLink = "<?= params.eventLink ?>";
+      const dupWindowMin = <?= params.dupWindowMin ?>;
+
+      const nameInput = document.getElementById('ownerName');
+      const phoneInput = document.getElementById('ownerPhone');
+      const emailInput = document.getElementById('ownerEmail');
+      const confirmBtn = document.getElementById('confirmBtn');
+      const statusDiv = document.getElementById('status');
+
+      // Load installer details from localStorage for convenience
+      function loadDetails() {
+        nameInput.value = localStorage.getItem('installerName') || '';
+        phoneInput.value = localStorage.getItem('installerPhone') || '';
+        emailInput.value = localStorage.getItem('installerEmail') || '';
+      }
+
+      // Save installer details to localStorage
+      function saveDetails() {
+        localStorage.setItem('installerName', nameInput.value);
+        localStorage.setItem('installerPhone', phoneInput.value);
+        localStorage.setItem('installerEmail', emailInput.value);
+      }
+
+      // Handle the button click
+      confirmBtn.addEventListener('click', function() {
+        if (!nameInput.value || !phoneInput.value) {
+          alert('Please enter your name and phone number.');
+          return;
+        }
+        
+        saveDetails();
+        
+        confirmBtn.disabled = true;
+        statusDiv.style.color = 'black';
+        statusDiv.innerHTML = 'Getting location...';
+
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            statusDiv.innerHTML = 'Sending ETA...';
+            const payload = {
+              eventId, addr, cust, eventLink,
+              ownerName: nameInput.value,
+              ownerPhone: phoneInput.value,
+              ownerEmail: emailInput.value,
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+            };
+            google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).doPost(payload);
+          },
+          (error) => {
+            // GPS failed or was denied, send without it
+            statusDiv.innerHTML = 'GPS failed. Sending ETA...';
+            const payload = {
+              eventId, addr, cust, eventLink,
+              ownerName: nameInput.value,
+              ownerPhone: phoneInput.value,
+              ownerEmail: emailInput.value,
+            };
+            google.script.run.withSuccessHandler(onSuccess).withFailureHandler(onFailure).doPost(payload);
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      });
+
+      function onSuccess(response) {
+        if (response.ok) {
+          statusDiv.style.color = 'green';
+          statusDiv.innerHTML = `✅ Sent! ETA: ${response.eta}. You can close this page.`;
+        } else {
+          onFailure(new Error(response.error));
+        }
+      }
+
+      function onFailure(error) {
+        confirmBtn.disabled = false;
+        statusDiv.style.color = 'red';
+        statusDiv.innerHTML = `❌ Error: ${error.message}`;
+      }
+
+      // Initialize by loading any saved details
+      window.onload = loadDetails;
+    </script>
+  </body>
+</html>
